@@ -37,6 +37,8 @@ namespace model
         double coreEnergyPerLength;
         Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize> cCD;
         Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize> cDD;
+        VectorDim concentrationV;
+        VectorDim concentrationVFit;
 
         /**********************************************************************/
         DislocationQuadraturePointIO() :

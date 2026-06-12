@@ -44,6 +44,9 @@ namespace model
     /* init */,slipVectors(std::make_pair(VectorDim::Zero(),VectorDim::Zero()))
     /* init */,cCD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
     /* init */,cDD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,selfClimbV(Eigen::Matrix<double,dim,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,concentrationV(VectorDim::Zero())
+    /* init */,concentrationVFit(VectorDim::Zero())
     {
         if(parentSegment.network().inclusions())
         {
@@ -86,6 +89,9 @@ namespace model
     /* init */,slipVectors(std::make_pair(VectorDim::Zero(),VectorDim::Zero()))
     /* init */,cCD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
     /* init */,cDD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,selfClimbV(Eigen::Matrix<double,dim,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,concentrationV(VectorDim::Zero())
+    /* init */,concentrationVFit(VectorDim::Zero())
     {
         
     }
@@ -114,6 +120,9 @@ namespace model
     /* init */,slipVectors(std::make_pair(VectorDim::Zero(),VectorDim::Zero()))
     /* init */,cCD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
     /* init */,cDD(Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,selfClimbV(Eigen::Matrix<double,dim,ClusterDynamicsParameters<dim>::mSize>::Zero())
+    /* init */,concentrationV(VectorDim::Zero())
+    /* init */,concentrationVFit(VectorDim::Zero())
     {
         
     }
@@ -266,6 +275,14 @@ namespace model
             }
             cDD=parentSegment.network().climbSolver->CD->cdp.dislocationMobileConcentration(parentSegment.burgers(),rl,pkForce,stress);
         }
+    }
+
+    template<int dim>
+    void DislocationQuadraturePoint<dim>::setselfClimbV(const VectorDim selfClimbVDim, const size_t vacancyIndex, const VectorDim concentration)
+    {
+        selfClimbV.col(vacancyIndex)=selfClimbVDim;
+        velocity = selfClimbVDim;
+        concentrationVFit = concentration; //vector, value--fit concentration, direction--bxt
     }
 
     template<int dim>
@@ -589,6 +606,41 @@ namespace model
                 }
                 
                 qPoint.updateForcesAndVelocities(parentSegment,isClimbStep);
+            }
+
+            // Calculate the core concentration along the dislocation line
+            for(auto& qPoint : quadraturePoints())
+            {   
+                const double stressTrace(qPoint.stress.trace());
+                // find dOmegaV of vacacny from CD
+                double dOmegav = 0.0;
+                auto vposition = std::find_if(parentSegment.network().climbSolver->CD->cdp.msVector.begin(), parentSegment.network().climbSolver->CD->cdp.msVector.end(), [](int x) { return x == -1; });
+                
+                if (vposition != parentSegment.network().climbSolver->CD->cdp.msVector.end()) 
+                {
+                    size_t vindex = std::distance(parentSegment.network().climbSolver->CD->cdp.msVector.begin(), vposition);
+                    dOmegav = parentSegment.network().climbSolver->CD->cdp.msRelRelaxVol[vindex];
+                    // std::cout<<"vindex = "<<vindex<<", dOmegav for vacancy ="<< dOmegav << std::endl;
+                } 
+                else 
+                {
+                    std::cout <<magentaColor << "warning: No -1 found in msVector." << std::endl;
+                    assert(0 && "warning: No -1 found in msVector when calculating the core concentration of vacancy");
+                }
+
+                const double Ufc(parentSegment.network().climbSolver->CD->cdp.Ufc);
+                const double Omega(parentSegment.network().ddBase.poly.Omega);
+                const VectorDim pkF(qPoint.pkForce+qPoint.stackingFaultForce); //added by aiya 2025-12-15
+                // const VectorDim pkF(qPoint.pkForce);
+                const VectorDim b(parentSegment.burgers());
+                const VectorDim t(qPoint.rl);
+                const VectorDim bxt(b.cross(t));
+                const double c0(exp(-(Ufc + stressTrace*dOmegav*Omega/3.0)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T));
+                const double temp(Omega*pkF.dot(bxt)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T/bxt.norm()/bxt.norm());
+                // const double cd(( c0*std::exp(temp) ) / ( 1 + c0*std::exp(temp) ));
+                const double cd( c0*std::exp(temp) );
+                
+                qPoint.concentrationV = cd*bxt.normalized();
             }
             
         }

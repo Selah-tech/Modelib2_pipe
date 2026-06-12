@@ -29,7 +29,7 @@ namespace model
 template<int dim>
 struct ClusterDynamicsParameters
 {
-    static constexpr int mSize=4;     // e.g. Cv, Ci, C2i, C3i
+    static constexpr int mSize=1;     // e.g. Cv, Ci, C2i, C3i
     static constexpr int iSize=0;  // e.g. Nc, Na1, Na2, Na3, cv, ca1, ca2, ca3
 
     typedef Eigen::Matrix<double,dim,1> VectorDim;
@@ -98,6 +98,14 @@ struct ClusterDynamicsParameters
 
     // Discrete Loop Generation
     const double discreteDistanceFactor;
+
+    // pipe diffusion
+    const double Ufc_SI;     // vacancy formation energy in dislocation core [eV]
+    const double Ufc;        // vacancy formation energy in dislocation core [-]
+    const double Umc_SI;     // vacancy migration energy in dislocation core [eV]
+    const double Umc;        // vacancy migration energy in dislocation core [-]
+    const double D0c_SI;    //core diffusion coefficient prefactor [m^2/s]
+    const double Dc;        //core diffusion coefficient [b^2/tDD]
 
     
     ClusterDynamicsParameters(const DislocationDynamicsBase<dim>& ddBase /*const Polycrystal<dim>& poly*/);

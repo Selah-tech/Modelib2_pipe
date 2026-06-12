@@ -76,6 +76,9 @@ namespace model
         std::pair<VectorDim,VectorDim> slipVectors;
         Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize> cCD;
         Eigen::Matrix<double,1,ClusterDynamicsParameters<dim>::mSize> cDD;
+        Eigen::Matrix<double,dim,ClusterDynamicsParameters<dim>::mSize> selfClimbV;
+        VectorDim concentrationV;                   // core concetration of vacancy along dislocation, direction is bxt, norm is concentration
+        VectorDim concentrationVFit;                // Fitted core concetration of vacancy along dislocation, direction is bxt, norm is concentration
 
         
         DislocationQuadraturePoint(const LinkType& parentSegment,
@@ -101,7 +104,7 @@ namespace model
  
         void updateForcesAndVelocities(const LinkType& parentSegment,const bool& isClimbStep);
         MatrixDim forceToStress(const VectorDim& force,const VectorDim& unitTangent,const LinkType& parentSegment) const;
-        
+        void setselfClimbV(const VectorDim selfClimbVDim, const size_t vacancyIndex, const VectorDim concentration);
     };
     
     template<int dim>

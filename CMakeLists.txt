@@ -9,10 +9,10 @@ project(MoDELib VERSION 2.0.0 LANGUAGES C CXX)
 
 option(USE_PYBIND11 "enables pybind11" ON)
 option(BUILD_TOOLS "builds tools" ON)
-
-list(APPEND CMAKE_PREFIX_PATH "/Users/Giacomo/Applications/Qt/6.5.2/macos/lib/cmake")
+set(EIGEN3_INCLUDE_DIRS /home/selah/Downloads/eigen-3.4.0)
+list(APPEND CMAKE_PREFIX_PATH "/home/selah/Qt/6.5.3/gcc_64/lib/cmake")
 #set(VTK_DIR "/Users/anon/Programs/VTK/vtk/build")
-set(RPATH "/opt/local/lib/gcc14")
+#set(RPATH "/opt/local/lib/gcc14")
 list(APPEND CMAKE_BUILD_RPATH ${RPATH})
 
 set(CMAKE_BUILD_TYPE Release)
@@ -25,13 +25,13 @@ set(CMAKE_CXX_FLAGS "-Wall -Wextra -march=native -fopenmp -O3 -Wno-unused-variab
 #set(CMAKE_AUTOUIC ON)
 
 ### Eigen3 ###
-find_package(Eigen3 REQUIRED)
-if(Eigen3_FOUND)
-  message(STATUS "Eigen3_VERSION:" ${Eigen3_VERSION})
-  include_directories(${EIGEN3_INCLUDE_DIRS})
-else()
-  message(ERROR "Eigen3 not found")
-endif()
+#find_package(Eigen3 REQUIRED)
+#if(Eigen3_FOUND)
+#  message(STATUS "Eigen3_VERSION:" ${Eigen3_VERSION})
+#  include_directories(${EIGEN3_INCLUDE_DIRS})
+#else()
+#  message(ERROR "Eigen3 not found")
+#endif()
 
 ### Boost ### 
 find_package(Boost)
@@ -85,6 +85,8 @@ if(USE_PYBIND11)
 	find_package(Python COMPONENTS Interpreter Development)
 	if(Python_FOUND)
 		message(STATUS "Python_VERSION:" ${Python_VERSION})
+		set(CMAKE_PREFIX_PATH "/home/selah/.local/lib/python3.10/site-packages/pybind11/share/cmake/pybind11")
+		
 		find_package(pybind11 CONFIG REQUIRED)
 	else()
 		message(WARNING "Python not found, pybind11 is disabled")
@@ -134,3 +136,4 @@ if(BUILD_TOOLS)
 	add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools tools)
 else()
 endif()
+

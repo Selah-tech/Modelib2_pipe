@@ -46,6 +46,12 @@ namespace model
     /* init */ R1cd(iSize>0 ? msVector.abs().matrix().asDiagonal()*R1*(1.0/msVector.abs()).matrix().asDiagonal() : Eigen::Matrix<double,mSize,mSize>::Zero().eval()),
     /* init */ R2(mSize>1 ? getR2() : std::vector<Eigen::Matrix<double,mSize,mSize>>(2,Eigen::Matrix<double,mSize,mSize>::Zero())),
     /* init */ discreteDislocationBias(ddBase.simulationParameters.useClusterDynamics? TextFileParser(ddBase.poly.materialFile).readMatrix<double,2,mSize>("discreteDislocationBias",true).eval() : Eigen::Array<double,2,mSize>::Zero()),
+    /* init */ Ufc_SI((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? TextFileParser(ddBase.poly.materialFile).readScalar<double>("Ufc_eV",true)*ddBase.poly.eV2J : 0.0),
+    /* init */ Ufc((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? Ufc_SI/ddBase.poly.mu_SI/std::pow(ddBase.poly.b_SI,3) : 0.0),
+    /* init */ Umc_SI((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? TextFileParser(ddBase.poly.materialFile).readScalar<double>("Umc_eV",true)*ddBase.poly.eV2J : 0.0),
+    /* init */ Umc((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? Umc_SI/ddBase.poly.mu_SI/std::pow(ddBase.poly.b_SI,3) : 0.0),
+    /* init */ D0c_SI((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? TextFileParser(ddBase.poly.materialFile).readScalar<double>("D0c_SI",true) : 0.0),
+    /* init */ Dc((ddBase.simulationParameters.useClusterDynamics && mSize>0) ? D0c_SI/ddBase.poly.b_SI/ddBase.poly.cs_SI*exp(-Umc/kB/T) : 0.0),
     /* IMMOBILE SPECIES */
     /* init */ immobileSpeciesVector((ddBase.simulationParameters.useClusterDynamics && iSize>0) ? TextFileParser(ddBase.poly.materialFile).readMatrix<int>("immobileSpeciesVector",1,iSize/2,true).array().template cast<double>() : Eigen::Array<double,1,iSize/2>::Zero().eval()),
     /* init */ immobileSpeciesRelRelaxVol((ddBase.simulationParameters.useClusterDynamics && iSize>0) ? TextFileParser(ddBase.poly.materialFile).readMatrix<double,1,iSize/2>("immobileSpeciesRelRelaxVol",true).array() : Eigen::Array<double,1,iSize/2>::Zero().eval()),

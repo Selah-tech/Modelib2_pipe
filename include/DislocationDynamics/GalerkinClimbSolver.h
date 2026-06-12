@@ -40,19 +40,34 @@ namespace model
         static constexpr int iSize=ClusterDynamicsParameters<dim>::iSize;  // Nc, Na1, Na2, Na3, rc, ra1, ra2, ra3
         typedef Eigen::Matrix<double,2,mSize> ForceVectorMatrixType;
         typedef Eigen::Matrix<double,2*mSize,2> StiffnessMatrixType;
+        typedef Eigen::Matrix<double,6,mSize> SelfClimbVelocityMatrixType;
+        typedef Eigen::Matrix<double,6*mSize,6> SelfClimbStiffnessMatrixType;
         typedef Eigen::SparseMatrix<double> SparseMatrixType;
         typedef std::deque<Eigen::Triplet<double> > TripletContainerType;
 
+        /*bulk diffusion*/ 
         ForceVectorMatrixType clusterForceVector(const NetworkLinkType& networkLink) const;
         ForceVectorMatrixType clusterForceKernel(const int& k,const NetworkLinkType& networkLink) const;
         StiffnessMatrixType clusterStiffnessKernel(const int& k,const NetworkLinkType& fieldSegment,const NetworkLinkType& sourceSegment) const;
         StiffnessMatrixType clusterStiffnessMatrix(const NetworkLinkType& fieldSegment,const NetworkLinkType& sourceSegment) const;
         
-        
         Eigen::VectorXd getNodeVelocitiesBulk() const;
-        Eigen::VectorXd getNodeVelocitiesPipe() const;
 
         void computeClimbScalarVelocitiesBulk();
+
+        /*pipe diffusion*/ 
+        Eigen::Matrix<double,1,4> generateConVector(const double& u) const;
+        Eigen::Matrix<double,1,4> generateConDoubleGradientVector(const double& u) const;
+        std::unordered_map<int, int> NodeSequenceMap() const;
+        std::unordered_map<int, int> LinkSequenceMap() const;
+        Eigen::VectorXd solveGlobalConcentrationCoefficient() const;
+        void calculateSelfClimbVelocity() const;
+        SelfClimbVelocityMatrixType nodalSelfClimbVelocityKernel(const int& k,const NetworkLinkType& fieldSegment) const;
+        SelfClimbVelocityMatrixType nodalSelfClimbVelocityVector(const NetworkLinkType& fieldSegment) const;
+        SelfClimbStiffnessMatrixType nodalSelfClimbStiffnessMatrix(const NetworkLinkType& fieldSegment) const;
+        
+        Eigen::VectorXd getNodeVelocitiesPipe() const;
+
 
         
         public:
