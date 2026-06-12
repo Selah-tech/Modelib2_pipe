@@ -40,6 +40,7 @@ namespace model
         void remeshByRemoval();
         void remeshByExpansion();
         void contractBoundaryNodes(); //This function contracts boundary nodes if they are at the same position and share atleast one same neightbors
+        void contractPointMergeableNodes();
         void contract0chordSegments();
         void remove0AreaLoopAcrossBnd();
         void removeCollapsedLoops();
@@ -48,4 +49,3 @@ namespace model
     
 } // namespace model
 #endif
-

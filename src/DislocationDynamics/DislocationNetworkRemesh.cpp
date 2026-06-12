@@ -43,6 +43,7 @@ namespace model
                 //                    remeshByContraction();
                 remeshByExpansion();
                 contract0chordSegments();
+                contractPointMergeableNodes();
                 remove0AreaLoopAcrossBnd();
                 removeCollapsedLoops();
 //                contractBoundaryNodes(); //Added by Yash
@@ -396,6 +397,112 @@ void DislocationNetworkRemesh<DislocationNetworkType>::removeCollapsedLoops()
     
     /**************************************************************************/
     template <typename DislocationNetworkType>
+    void DislocationNetworkRemesh<DislocationNetworkType>::contractPointMergeableNodes()
+    {
+        std::cout<<"        Contracting point-mergeable nodes... "<<std::flush;
+        const auto t0= std::chrono::system_clock::now();
+
+        std::vector<std::pair<size_t,size_t>> toBeContracted;
+        std::vector<std::shared_ptr<typename DislocationNetworkType::NetworkNodeType>> networkNodes;
+        for(const auto& nodeIter : DN.networkNodes())
+        {
+            const auto node(nodeIter.second.lock());
+            if(node)
+            {
+                networkNodes.push_back(node);
+            }
+        }
+
+        const double pointContactTol(std::max(static_cast<double>(FLT_EPSILON),0.25*Lmin));
+        const double pointContactTol2(pointContactTol*pointContactTol);
+        for(size_t i=0;i<networkNodes.size();++i)
+        {
+            const auto& Ni(networkNodes[i]);
+            if(!Ni || Ni->isBoundaryNode() || Ni->isGrainBoundaryNode())
+            {
+                continue;
+            }
+
+            for(size_t j=i+1;j<networkNodes.size();++j)
+            {
+                const auto& Nj(networkNodes[j]);
+                if(!Nj || Nj->isBoundaryNode() || Nj->isGrainBoundaryNode())
+                {
+                    continue;
+                }
+
+                if((Ni->get_P()-Nj->get_P()).squaredNorm()>pointContactTol2)
+                {
+                    continue;
+                }
+
+                bool pointMergeable(false);
+                for(const auto& loopNodeI : Ni->loopNodes())
+                {
+                    for(const auto& loopNodeJ : Nj->loopNodes())
+                    {
+                        if(   loopNodeI
+                           && loopNodeJ
+                           && loopNodeI->isPointMergeableTo(loopNodeJ)
+                           && loopNodeJ->isPointMergeableTo(loopNodeI))
+                        {
+                            pointMergeable=true;
+                            break;
+                        }
+                    }
+                    if(pointMergeable)
+                    {
+                        break;
+                    }
+                }
+
+                if(pointMergeable)
+                {
+                    toBeContracted.emplace_back(Ni->sID,Nj->sID);
+                }
+            }
+        }
+
+        unsigned int Ncontracted(0);
+        for(const auto& pair : toBeContracted)
+        {
+            const auto Ni(DN.networkNodes().get(pair.first));
+            const auto Nj(DN.networkNodes().get(pair.second));
+            if(Ni && Nj)
+            {
+                bool stillPointMergeable(false);
+                for(const auto& loopNodeI : Ni->loopNodes())
+                {
+                    for(const auto& loopNodeJ : Nj->loopNodes())
+                    {
+                        if(   loopNodeI
+                           && loopNodeJ
+                           && loopNodeI->isPointMergeableTo(loopNodeJ)
+                           && loopNodeJ->isPointMergeableTo(loopNodeI))
+                        {
+                            stillPointMergeable=true;
+                            break;
+                        }
+                    }
+                    if(stillPointMergeable)
+                    {
+                        break;
+                    }
+                }
+
+                if(stillPointMergeable)
+                {
+                    std::cout<<"Contracting point contact "<<Ni->tag()<<" "<<Nj->tag()<<std::endl;
+                    Ncontracted+=DN.contract(Ni,Nj);
+                }
+            }
+        }
+
+        std::cout<<"("<<Ncontracted<<" contracted)"<<magentaColor<<" ["<<(std::chrono::duration<double>(std::chrono::system_clock::now()-t0)).count()<<" sec]"<<defaultColor<<std::endl;
+    }
+
+    /**************************************************************************/
+    template <typename DislocationNetworkType>
     void DislocationNetworkRemesh<DislocationNetworkType>::contract0chordSegments()
     {
         std::cout<<"        Contracting zero-chord segments... "<<std::flush;
@@ -606,4 +713,3 @@ void DislocationNetworkRemesh<DislocationNetworkType>::removeCollapsedLoops()
     
 } // namespace model
 #endif
-

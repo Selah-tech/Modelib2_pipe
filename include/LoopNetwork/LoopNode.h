@@ -129,6 +129,12 @@ namespace model
         {
             return loop()==other->loop();
         }
+
+        /**********************************************************************/
+        bool isPointMergeableTo(const Derived* const) const
+        {
+            return false;
+        }
         
         /**********************************************************************/
         size_t gID() const

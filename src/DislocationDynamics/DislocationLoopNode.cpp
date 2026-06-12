@@ -58,6 +58,37 @@ namespace model
         return LoopNode<LoopNodeType>::isContractableTo(other) && _periodicPlanePatch==other->periodicPlanePatch();
     }
 
+    template <int dim>
+    bool DislocationLoopNode<dim>::isPointMergeableTo(const LoopNodeType* const other) const
+    {
+        if(other==nullptr)
+        {
+            return false;
+        }
+        if(this->loop()==other->loop())
+        {
+            return false;
+        }
+        if(_periodicPlanePatch!=other->periodicPlanePatch())
+        {
+            return false;
+        }
+        if(periodicPlaneEdge.first || other->periodicPlaneEdge.first)
+        {
+            return false;
+        }
+        if(!this->prev.first || !this->next.first || !other->prev.first || !other->next.first)
+        {
+            return false;
+        }
+        if(this->networkNode->isBoundaryNode() || other->networkNode->isBoundaryNode()
+        || this->networkNode->isGrainBoundaryNode() || other->networkNode->isGrainBoundaryNode())
+        {
+            return false;
+        }
+        return (this->loop()->flow().cartesian()-other->loop()->flow().cartesian()).norm()<FLT_EPSILON;
+    }
+
     
     template <int dim>
     std::shared_ptr<DislocationLoopNode<dim>> DislocationLoopNode<dim>::clone(const std::shared_ptr<typename DislocationLoopNode<dim>::LoopType>& otherLoop,

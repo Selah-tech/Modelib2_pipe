@@ -24,6 +24,7 @@ class NetworkLink;
 #include <memory>
 #include <tuple>
 #include <map>
+#include <set>
 #include <vector>
 #include <deque>
 #include <utility>
@@ -234,6 +235,73 @@ namespace model
         {
             VerboseLoopNetwork(1,"disconnecting "<<n0->sID<<"->"<<n1->sID<<" ("<<loop->sID<<")"<<std::endl);
             return loopLinks().erase(LoopLinkType::loopLinkKey(loop,n0,n1));
+        }
+
+        bool mergeLoopsAtPointContact(const SharedLoopNodePtrType& Ni,const SharedLoopNodePtrType& Nj)
+        {
+            if(!Ni || !Nj || Ni->loop()==Nj->loop())
+            {
+                return false;
+            }
+            if(!Ni->isPointMergeableTo(Nj.get()) || !Nj->isPointMergeableTo(Ni.get()))
+            {
+                return false;
+            }
+            if(!Ni->prev.first || !Ni->next.first || !Nj->prev.first || !Nj->next.first)
+            {
+                return false;
+            }
+
+            const std::shared_ptr<LoopType> loopI(Ni->loop());
+            const std::shared_ptr<LoopType> loopJ(Nj->loop());
+            const SharedLoopNodePtrType prevI(loopNodes().get(Ni->prev.first->key));
+            const SharedLoopNodePtrType nextI(loopNodes().get(Ni->next.first->key));
+            const SharedLoopNodePtrType prevJ(loopNodes().get(Nj->prev.first->key));
+            const SharedLoopNodePtrType nextJ(loopNodes().get(Nj->next.first->key));
+            if(!loopI || !loopJ || !prevI || !nextI || !prevJ || !nextJ)
+            {
+                return false;
+            }
+            std::cout<<"merging loops at point contact "<<loopI->tag()<<","<<loopJ->tag()
+                                  <<" through "<<Ni->tag()<<","<<Nj->tag()<<std::endl;
+            VerboseLoopNetwork(1,"merging loops at point contact "<<loopI->tag()<<","<<loopJ->tag()
+                                  <<" through "<<Ni->tag()<<","<<Nj->tag()<<std::endl);
+
+            const auto linksJ(loopJ->nodeSequence());
+            std::set<typename LoopNodeType::KeyType> nodesJKeys;
+            for(const auto& linkPair : linksJ)
+            {
+                nodesJKeys.insert(linkPair.first->key);
+                nodesJKeys.insert(linkPair.second->key);
+            }
+
+            disconnect(prevI,Ni,loopI);
+            disconnect(Ni,nextI,loopI);
+            for(const auto& linkPair : linksJ)
+            {
+                disconnect(linkPair.first,linkPair.second,loopJ);
+            }
+
+            for(const auto& key : nodesJKeys)
+            {
+                const auto nodeJ(loopNodes().get(key));
+                if(nodeJ && nodeJ!=Nj)
+                {
+                    nodeJ->resetLoop(loopI);
+                }
+            }
+
+            for(const auto& linkPair : linksJ)
+            {
+                if(linkPair.first!=Nj && linkPair.second!=Nj)
+                {
+                    connect(linkPair.first,linkPair.second,loopI);
+                }
+            }
+            connect(prevI,nextJ,loopI);
+            connect(prevJ,nextI,loopI);
+            loopI->update();
+            return loopI->isLoop();
         }
 
     public:
@@ -448,6 +516,28 @@ namespace model
                 {
                     contractLoopNodes(pair.first,pair.second);
                     
+                }
+
+                std::deque<std::pair<const LoopNodeType* const,const LoopNodeType* const>> loopNodesToPointMerge;
+                for(const auto& loopNodeI : Ni->loopNodes())
+                {
+                        for(const auto& loopNodeJ : Nj->loopNodes())
+                        {
+                            if(!loopNodeJ->isContractableTo(loopNodeI) && loopNodeJ->isPointMergeableTo(loopNodeI))
+                            {
+                                loopNodesToPointMerge.emplace_back(loopNodeI,loopNodeJ);
+                            }
+                        }
+                }
+
+                for(const auto pair : loopNodesToPointMerge)
+                {
+                    const auto sharedNi(loopNodes().get(pair.first->key));
+                    const auto sharedNj(loopNodes().get(pair.second->key));
+                    if(sharedNi && sharedNj)
+                    {
+                        mergeLoopsAtPointContact(sharedNi,sharedNj);
+                    }
                 }
 
                 std::deque<std::pair<const LoopNodeType* const,LoopNodeType* const>> loopNodesToReassign;
