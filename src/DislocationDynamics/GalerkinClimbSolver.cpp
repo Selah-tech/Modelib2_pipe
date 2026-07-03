@@ -382,10 +382,16 @@ namespace model
     /*      Pipe diffusion      */
     template <typename DislocationNetworkType>
     typename GalerkinClimbSolver<DislocationNetworkType>::SelfClimbVelocityMatrixType GalerkinClimbSolver<DislocationNetworkType>::nodalSelfClimbVelocityKernel(const int& k,const NetworkLinkType& fieldSegment) const
-    {    
+    {   
+        std::map<int, Eigen::Vector3d> uniqueNodeDirectionMap =GetNodeDirectionMap();
         const double u(fieldSegment.quadraturePoint(k).abscissa);
+        const int iA(fieldSegment.source->gID());
+        const int iB(fieldSegment.sink->gID());
+        const Eigen::Vector3d nA(uniqueNodeDirectionMap[iA]);
+        const Eigen::Vector3d nB(uniqueNodeDirectionMap[iB]);
+
         // count length
-        return  (SelfClimbVelocityMatrixType()<<(1.0-u)*fieldSegment.chordLength()*fieldSegment.quadraturePoint(k).selfClimbV, u*fieldSegment.chordLength()*fieldSegment.quadraturePoint(k).selfClimbV).finished();
+        return  (SelfClimbVelocityMatrixType()<<(1.0-u)*fieldSegment.chordLength()*fieldSegment.quadraturePoint(k).selfClimbV.dot(nA), u*fieldSegment.chordLength()*fieldSegment.quadraturePoint(k).selfClimbV.dot(nB)).finished();
     }
 
     template <typename DislocationNetworkType>
@@ -399,18 +405,25 @@ namespace model
     template <typename DislocationNetworkType> 
     typename GalerkinClimbSolver<DislocationNetworkType>::SelfClimbStiffnessMatrixType GalerkinClimbSolver<DislocationNetworkType>::nodalSelfClimbStiffnessMatrix(const NetworkLinkType& fieldSegment) const
     {
-        Eigen::Matrix<double,6,6> temp;
-        temp<<  1.0/3.0,     0.0,     0.0, 1.0/6.0,     0.0,     0.0,
-            /**/    0.0, 1.0/3.0,     0.0,     0.0, 1.0/6.0,     0.0,
-            /**/    0.0,     0.0, 1.0/3.0,     0.0,     0.0, 1.0/6.0,
-            /**/1.0/6.0,     0.0,     0.0, 1.0/3.0,     0.0,     0.0,
-            /**/    0.0, 1.0/6.0,     0.0,     0.0, 1.0/3.0,     0.0,
-            /**/    0.0,     0.0, 1.0/6.0,     0.0,     0.0, 1.0/3.0;
+        std::map<int, Eigen::Vector3d> uniqueNodeDirectionMap =GetNodeDirectionMap();
+        const int iA(fieldSegment.source->gID());
+        const int iB(fieldSegment.sink->gID());
+        const Eigen::Vector3d nA(uniqueNodeDirectionMap[iA]);
+        const Eigen::Vector3d nB(uniqueNodeDirectionMap[iB]);
+        const Eigen::Vector3d txb(fieldSegment.chord().normalized().cross(fieldSegment.burgers()).normalized());
+
+        const double a = txb.dot(nA);
+        const double b = txb.dot(nB);
+
+        Eigen::Matrix<double, 2, 2> temp;
+        temp << 1.0 / 3.0 * a * a, 1.0 / 6.0 * a * b,
+                1.0 / 6.0 * a * b, 1.0 / 3.0 * b * b;
+
         SelfClimbStiffnessMatrixType K(SelfClimbStiffnessMatrixType::Zero());
         for(int kc=0; kc < mSize; kc++)
         {
             // count length
-            K.template block<6,6>(kc*6,0)+= fieldSegment.chordLength()*temp;
+            K.template block<2,2>(kc*2,0)+= fieldSegment.chordLength()*temp;
         }
         return K;
     }
@@ -465,6 +478,42 @@ namespace model
         }
         
         return nodeMap;
+    }
+
+
+    // Assign the nodal direction for unique nodes
+    template <typename DislocationNetworkType>
+    std::map<int, Eigen::Vector3d> GalerkinClimbSolver<DislocationNetworkType>::GetNodeDirectionMap() const
+    {
+        std::map<int, Eigen::Vector3d> NodalDirectionMap;
+
+        // size_t realnodesize =0;
+        for (const auto& node : this->DN.networkNodes())
+        {
+            int isrealnode = 0;
+            Eigen::Vector3d direction(0.0, 0.0, 0.0);
+            for (const auto &neighbor : node.second.lock()->neighbors())
+            {
+                if(    !std::get<1>(neighbor.second)->hasZeroBurgers()
+                    &&  std::get<1>(neighbor.second)->isSessile()
+                    && !std::get<1>(neighbor.second)->isBoundarySegment()
+                    && !std::get<1>(neighbor.second)->isGrainBoundarySegment()
+                    &&  std::get<1>(neighbor.second)->chordLength()>FLT_EPSILON)
+                    {
+                        isrealnode = 1;
+                        const auto txb = std::get<1>(neighbor.second)->chord().normalized().cross(std::get<1>(neighbor.second)->burgers());
+                        direction += txb.normalized() * std::get<1>(neighbor.second)->chordLength();
+                        // std::cout<< "chordlength()="<<std::get<1>(neighbor.second)->chordLength()<<"; norm="<<std::get<1>(neighbor.second)->chord().norm()<<std::endl;
+                    }
+            }
+            if (isrealnode)
+            {
+                NodalDirectionMap[node.second.lock()->sID] = direction.normalized();
+                // std::cout << "Node ID: " << node.second.lock()->sID << ", Direction: " << direction.normalized().transpose() << std::endl;
+                // realnodesize++;
+            }
+        }
+        return NodalDirectionMap;
     }
     
     // Obtain the unique segments without boundary or zeroBurgers ones, and build map between linkID and assembling sequence
@@ -643,7 +692,7 @@ namespace model
                 {
                     const double LinkLength = Link.second.lock()->chordLength();
                 	const size_t qpointSize = Link.second.lock()->quadraturePoints().size();
-                    const auto txb(Link.second.lock()->chord().cross(Link.second.lock()->burgers()));
+                    const auto txb(Link.second.lock()->chord().normalized().cross(Link.second.lock()->burgers()));
                     for(size_t q = 0; q < qpointSize; ++q)
                     {
                         auto& qPoint(Link.second.lock()->quadraturePoints()[q]);
@@ -666,14 +715,13 @@ namespace model
                         }
                         // std::cout<<"localConcentrationCoefficient = "<<localConcentrationCoefficient<<std::endl;
 
-                        Eigen::Matrix<double,1,4> qPointDoubleGradientVector = this->CD->cdp.Dc*this->DN.ddBase.poly.b*generateConDoubleGradientVector(qPoint.abscissa)/LinkLength/LinkLength; 
+                        double ac(std::pow(this->DN.ddBase.poly.b, 2)); // ac = b^2, the area of the dislocation core
+                        Eigen::Matrix<double,1,4> qPointDoubleGradientVector = this->CD->cdp.Dc*ac*generateConDoubleGradientVector(qPoint.abscissa)/LinkLength/LinkLength/txb.norm(); 
                         const VectorDim selfClimbV = (qPointDoubleGradientVector.dot(localConcentrationCoefficient)) * txb.normalized(); 
                         
+
                         const double Fitvalue = generateConVector(qPoint.abscissa).dot(localConcentrationCoefficient);
-                        const VectorDim b(Link.second.lock()->burgers());
-                        const VectorDim t(qPoint.rl);
-                        const VectorDim bxt(b.cross(t));
-                        const VectorDim concentrationVFit = Fitvalue*bxt.normalized();
+                        const VectorDim concentrationVFit = Fitvalue*txb.normalized();
 
                         qPoint.setselfClimbV(selfClimbV,vindex,concentrationVFit);
                         // std::cout<<"link"<<sourceID<<"->"<<sinkID<<"selfClimbV="<<selfClimbV.transpose()<<std::endl;
@@ -682,13 +730,14 @@ namespace model
         }
     }
 
-    // follow the similar method of calculating the glide velocity.
+    // To compare with Liu's work, change the velocity from vector to scalar 
+    // F. Liu, A.C.F. Cocks and E. Tarleton / Journal of the Mechanics and Physics of Solids 135 (2020) 103783
     template <typename DislocationNetworkType>
     Eigen::VectorXd GalerkinClimbSolver<DislocationNetworkType>::getNodeVelocitiesPipe() const
     {
         calculateSelfClimbVelocity();
         std::vector<std::vector<Eigen::Triplet<double>>> lhsT(mSize);
-        std::vector<Eigen::VectorXd> Fc(mSize,Eigen::VectorXd::Zero(dim*this->DN.networkNodes().size()));
+        std::vector<Eigen::VectorXd> Fc(mSize,Eigen::VectorXd::Zero(this->DN.networkNodes().size()));
         // bool useLumpedSolver(true);
         bool useLumpedSolver(false);
 
@@ -706,12 +755,9 @@ namespace model
                     const SelfClimbVelocityMatrixType fc(nodalSelfClimbVelocityVector(*fieldLink.second.lock()));
 
                     for(int kc=0; kc<mSize; ++kc)
-                    {
-                        for(int dI=0;dI<dim;dI++)
-                        {
-                            Fc[kc](dim*i0 + dI)+=fc(0+dI,kc);
-                            Fc[kc](dim*i1 + dI)+=fc(dim+dI,kc);
-                        }
+                    {                        
+                        Fc[kc](i0)+=fc(0,kc);
+                        Fc[kc](i1)+=fc(1,kc);
                     }
 
                     
@@ -719,44 +765,40 @@ namespace model
 
                     for(int kc=0; kc<mSize; ++kc)
                     {
-                        const Eigen::Matrix<double,6,6> kccs(0.5*(kcc.template block<6,6>(6*kc,0) + kcc.template block<6,6>(6*kc,0).transpose())); 
+                        const Eigen::Matrix<double,2,2> kccs(0.5*(kcc.template block<2,2>(2*kc,0) + kcc.template block<2,2>(2*kc,0).transpose())); 
                         
-                        for(int dI=0;dI<dim;dI++)
+                        if(useLumpedSolver)
                         {
-                            for(int dJ=0;dJ<dim;dJ++)
-                            {
-                                if(useLumpedSolver)
-                                {
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dI,kccs(dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dI,kccs(dI,dim+dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dI,kccs(dim+dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dI,kccs(dim+dI,dim+dJ));
+                            lhsT[kc].emplace_back(i0,i0,kccs(0,0));
+                            lhsT[kc].emplace_back(i0,i0,kccs(0,1));
+                            lhsT[kc].emplace_back(i1,i1,kccs(1,0));
+                            lhsT[kc].emplace_back(i1,i1,kccs(1,1));
 
-                                }
-                                else
-                                {
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dJ,kccs(dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i1+dJ,kccs(dI,dim+dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i0+dJ,kccs(dim+dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dJ,kccs(dim+dI,dim+dJ));
-                                }
-                            }
                         }
-                        
+                        else
+                        {
+                            lhsT[kc].emplace_back(i0,i0,kccs(0,0));
+                            lhsT[kc].emplace_back(i0,i1,kccs(0,1));
+                            lhsT[kc].emplace_back(i1,i0,kccs(1,0));
+                            lhsT[kc].emplace_back(i1,i1,kccs(1,1));
+                        }
+                           
                     }
     
                 }
 
         }
 
-        Eigen::SparseMatrix<double> Kcc(dim*this->DN.networkNodes().size(),dim*this->DN.networkNodes().size());
+        Eigen::SparseMatrix<double> Kcc(this->DN.networkNodes().size(),this->DN.networkNodes().size());
         std::vector<Eigen::Array<double,dim,mSize>> nodeV(this->DN.networkNodes().size(),Eigen::Array<double,dim,mSize>::Zero());
+        std::map<int, Eigen::Vector3d> uniqueNodeDirectionMap =GetNodeDirectionMap();
+
         for(int kc=0; kc<mSize; ++kc)
         {
             Kcc.setFromTriplets(lhsT[kc].begin(),lhsT[kc].end());
             
            
-            if(size_t(Kcc.rows())!=3*this->DN.networkNodes().size() || size_t(Kcc.cols())!=3*this->DN.networkNodes().size())
+            if(size_t(Kcc.rows())!=this->DN.networkNodes().size() || size_t(Kcc.cols())!=this->DN.networkNodes().size())
             {
                 throw std::runtime_error("the Stiffness Matrix size is not equal to the node size.");
             }
@@ -766,11 +808,14 @@ namespace model
                 Eigen::VectorXd Kccd(Kcc.diagonal());
                 for (size_t n=0; n<this->DN.networkNodes().size(); n++)
                 {
+                    // const int nodeID = this->DN.networkNodes()[n]->gID();
+                    const Eigen::Vector3d& direction = uniqueNodeDirectionMap.at(n);
+
                     for(int dI=0;dI<dim;dI++)
                     {
-                        if(std::fabs(Kccd(dim*n + dI))>FLT_EPSILON)
+                        if(std::fabs(Kccd(n))>FLT_EPSILON)
                         {
-                            nodeV[n](dI,kc)=Fc[kc](dim*n + dI)/Kccd(dim*n + dI);
+                            nodeV[n](dI,kc)=Fc[kc](n)/Kccd(n)*direction(dI);
                         }
                     }
                 }
@@ -786,9 +831,12 @@ namespace model
 
                 for (size_t n=0; n<this->DN.networkNodes().size(); n++)
                 {
+                    // const int nodeID = this->DN.networkNodes()[n]->gID();
+                    const Eigen::Vector3d& direction = uniqueNodeDirectionMap.at(n);
+
                     for(int dI=0;dI<dim;dI++)
                     {
-                        nodeV[n](dI,kc)=velocity(dim*n + dI);
+                        nodeV[n](dI,kc)=velocity(n)*direction(dI);
                     }
                 }
             }
@@ -814,8 +862,8 @@ namespace model
     template <typename DislocationNetworkType>
     Eigen::VectorXd GalerkinClimbSolver<DislocationNetworkType>::getNodeVelocities() const
     {
-        return getNodeVelocitiesBulk()+getNodeVelocitiesPipe();
-        // return getNodeVelocitiesPipe();
+        // return getNodeVelocitiesBulk()+getNodeVelocitiesPipe();
+        return getNodeVelocitiesPipe();
         // return getNodeVelocitiesBulk();
     }
 

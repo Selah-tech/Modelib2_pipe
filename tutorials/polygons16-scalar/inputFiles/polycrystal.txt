@@ -1,0 +1,11 @@
+materialFile=./Al.txt;
+absoluteTemperature=300; # [K] simulation temperature 
+meshFile=./unitCube8188.msh; # mesh file 
+C2G1=1.0 0.0 0.0
+     0.0 1.0 0.0
+     0.0 0.0 1.0; # crystal rotation matrix 
+F=5000 0.0 0.0
+  0.0 5000 0.0
+  0.0 0.0 5000; # mesh deformation gradient. Mesh nodes X are mapped to x=F*(X-X0) 
+X0=0 0 0; # mesh shift. Mesh nodes X are mapped to x=F*(X-X0) 
+periodicFaceIDs=; # IDs of faces labelled as periodic 
