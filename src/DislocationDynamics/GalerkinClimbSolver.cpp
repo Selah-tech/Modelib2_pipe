@@ -8,6 +8,7 @@
 #ifndef model_GalerkinClimbSolver_cpp_
 #define model_GalerkinClimbSolver_cpp_
 
+#include <algorithm>
 #include <deque>
 
 
@@ -503,89 +504,84 @@ namespace model
     {
         std::unordered_map<int, int> uniquenodeMap = NodeSequenceMap();
         std::unordered_map<int, int> uniquelinkMap = LinkSequenceMap();
-        int realnodesize = NodeSequenceMap().size();
-        int realSegmentSize = LinkSequenceMap().size();
-        // dOmegaV for vacacny
-        double dOmegav = 0.0;
-        auto vposition = std::find_if(this->CD->cdp.msVector.begin(), this->CD->cdp.msVector.end(), [](int x) { return x == -1; });
-        if (vposition != this->CD->cdp.msVector.end()) 
+        const int realnodesize = static_cast<int>(uniquenodeMap.size());
+        const int realSegmentSize = static_cast<int>(uniquelinkMap.size());
+        const int primalSize = 2*realSegmentSize + realnodesize;
+        const int systemSize = primalSize + realnodesize;
+        if(systemSize==0)
         {
-            size_t vindex = std::distance(this->CD->cdp.msVector.begin(), vposition);
-            dOmegav = this->CD->cdp.msRelRelaxVol[vindex];
-            std::cout<<"vindex = "<<vindex<<", dOmegav for vacancy ="<< dOmegav << std::endl;
-        } 
-        else 
-        {
-            std::cout <<magentaColor << "warning: No -1 found in msVector." << std::endl;
+            return Eigen::VectorXd();
         }
 
         // assembled Global matrix
-        Eigen::MatrixXd globalStiffnessMatrix=Eigen::MatrixXd::Zero(2*realSegmentSize + realnodesize, 2*realSegmentSize + realnodesize);
-        Eigen::MatrixXd ConstrainedMatrix = Eigen::MatrixXd::Zero(realnodesize, 2*realSegmentSize + realnodesize);
-        Eigen::VectorXd globalConVector = Eigen::VectorXd::Zero(2*realSegmentSize + realnodesize);
+        std::vector<Eigen::Triplet<double>> globalTriplets;
+        globalTriplets.reserve(static_cast<size_t>(realSegmentSize)*20);
+        Eigen::VectorXd globalConVector = Eigen::VectorXd::Zero(primalSize);
 
         for(const auto& links : this->DN.networkLinks())
         {
-            if(    !links.second.lock()->hasZeroBurgers()
-                &&  links.second.lock()->isSessile()
-                && !links.second.lock()->isBoundarySegment()
-                && !links.second.lock()->isGrainBoundarySegment()
-                &&  links.second.lock()->chordLength()>FLT_EPSILON)
+            const auto link(links.second.lock());
+            if(    !link->hasZeroBurgers()
+                &&  link->isSessile()
+                && !link->isBoundarySegment()
+                && !link->isGrainBoundarySegment()
+                &&  link->chordLength()>FLT_EPSILON)
                 {
-                    const size_t qpointSize = links.second.lock()->quadraturePoints().size();
-                    Eigen::MatrixXd qPointShapeMatrix = Eigen::MatrixXd::Zero(4, qpointSize);  
-                    Eigen::VectorXd qPointConVector = Eigen::VectorXd::Zero(qpointSize);
+                    const size_t qpointSize = link->quadraturePoints().size();
+                    Eigen::Matrix<double,4,4> LocalStiffnessMatrix(Eigen::Matrix<double,4,4>::Zero());
+                    Eigen::Matrix<double,4,1> LocalConVector(Eigen::Matrix<double,4,1>::Zero());
 
                     for(size_t q = 0; q < qpointSize; ++q)
                     {
-                        const auto& qPoint(links.second.lock()->quadraturePoints()[q]);
+                        const auto& qPoint(link->quadraturePoints()[q]);
                         // const double stressTrace(qPoint.stress.trace());
                         // const double c0(exp(-(this->CD->cdp.Ufc + stressTrace*dOmegav*this->DN.ddBase.poly.Omega/3.0)/this->DN.ddBase.poly.kB/this->DN.ddBase.poly.T));
                         // const VectorDim pkF(qPoint.pkForce);
-                        // const VectorDim b(links.second.lock()->burgers());
+                        // const VectorDim b(link->burgers());
                         // const VectorDim t(qPoint.rl);
                         // // std::cout<<"b="<<b.transpose()<<"; t="<<t.transpose()<<std::endl;
                         // const VectorDim bxt(b.cross(t));
                         // const double temp(this->DN.ddBase.poly.Omega*pkF.dot(bxt)/this->DN.ddBase.poly.kB/this->DN.ddBase.poly.T/bxt.norm()/bxt.norm());
                         // const double cd(( c0*std::exp(temp) ) / ( 1 + c0*std::exp(temp) ));
                         // qPointConVector(q) = cd;
-                        qPointConVector(q) = qPoint.concentrationV.norm();
-                        qPointShapeMatrix.col(q) = generateConVector(qPoint.abscissa).transpose();
+                        const Eigen::Matrix<double,4,1> shape(generateConVector(qPoint.abscissa).transpose());
+                        const double concentration(qPoint.concentrationV.norm());
+                        LocalStiffnessMatrix.noalias() += shape*shape.transpose();
+                        LocalConVector.noalias() += shape*concentration;
                         // std::cout<<qPoint.sourceID<<"->"<<qPoint.sinkID<<std::setprecision(15)<<": qPoint.cd = "<<cd<<"; c0="<<c0<<std::endl;
                         // std::cout<<std::setprecision(15)<<"pkF="<<pkF.transpose()<<"; position"<<qPoint.r.transpose()<<"; ufc="<<this->CD->cdp.Ufc<<"; dOmegav="<<dOmegav<<"; stressTrace="<<stressTrace<<"; Omega="<<this->DN.ddBase.poly.Omega<<std::endl;
                     }
                     
-                    const auto& qPoint(links.second.lock()->quadraturePoints()[qpointSize-1]);
-                    int sourceID = qPoint.sourceID;
-                    int sinkID = qPoint.sinkID;
-                    int linkID = links.second.lock()->sID;
+                    const auto& qPoint(link->quadraturePoints()[qpointSize-1]);
+                    const int sourceID = qPoint.sourceID;
+                    const int sinkID = qPoint.sinkID;
+                    const int linkID = link->sID;
                     // std::cout<<"sourceID="<<sourceID<<"; sinkID="<<sinkID<<std::endl;
-                    
-                    //coefficient matrix
-                    Eigen::Matrix<double,4,4> LocalStiffnessMatrix = qPointShapeMatrix * qPointShapeMatrix.transpose();
-                    //right column
-                    Eigen::MatrixXd LocalConVector  = qPointShapeMatrix * qPointConVector;
-
 
                     /*      assemble the local coefficient matrix and the right vector      */
                     //sequence for assembling, concentration at each node + flux at the two ends in each segment  
-                    Eigen::VectorXd assembleSequence(4);
-                    assembleSequence << uniquenodeMap[sourceID], uniquenodeMap[sinkID], realnodesize + 2*uniquelinkMap[linkID], realnodesize + 2*uniquelinkMap[linkID] + 1;
+                    Eigen::Matrix<int,4,1> assembleSequence;
+                    assembleSequence << uniquenodeMap.at(sourceID), uniquenodeMap.at(sinkID), realnodesize + 2*uniquelinkMap.at(linkID), realnodesize + 2*uniquelinkMap.at(linkID) + 1;
 
                     //assemble the local coefficient matrix and the right vector according the sequence: 
                     //c_A, c_B, c_C,..,j_AB_source, j_AB_sink, j_BC_source, j_BC_sink,....
-                    for (size_t row=0; row<4; row++)
+                    for (int row=0; row<4; row++)
                     {
-                        for (size_t col=0; col<4; col++)
+                        for (int col=0; col<4; col++)
                         {
-                            globalStiffnessMatrix.coeffRef(assembleSequence(row),assembleSequence(col)) += LocalStiffnessMatrix(row,col);
+                            globalTriplets.emplace_back(assembleSequence(row),assembleSequence(col),LocalStiffnessMatrix(row,col));
                         }
-                        globalConVector.coeffRef(assembleSequence(row)) +=  LocalConVector(row,0);
+                        globalConVector.coeffRef(assembleSequence(row)) += LocalConVector(row);
                     }
 
                     /*      assemble the constraint matrix      */
-                    ConstrainedMatrix.coeffRef(uniquenodeMap[sourceID],assembleSequence(2)) = 1.0/links.second.lock()->chordLength();
-                    ConstrainedMatrix.coeffRef(uniquenodeMap[sinkID],assembleSequence(3)) = -1.0/links.second.lock()->chordLength();
+                    const int sourceConstraintRow(primalSize + uniquenodeMap.at(sourceID));
+                    const int sinkConstraintRow(primalSize + uniquenodeMap.at(sinkID));
+                    const double invLength(1.0/link->chordLength());
+                    globalTriplets.emplace_back(sourceConstraintRow,assembleSequence(2), invLength);
+                    globalTriplets.emplace_back(assembleSequence(2),sourceConstraintRow, invLength);
+                    globalTriplets.emplace_back(sinkConstraintRow,assembleSequence(3), -invLength);
+                    globalTriplets.emplace_back(assembleSequence(3),sinkConstraintRow, -invLength);
                 }
 
         }
@@ -593,22 +589,19 @@ namespace model
         // solve the GlobalMatrix with the GLobalConstraint, fit cubic Hermite polynomial of core concentration.
         // build equation Ax = b
         
-        Eigen::MatrixXd tempMatrix = Eigen::MatrixXd::Zero(2*realSegmentSize+2*realnodesize, 2*realSegmentSize+2*realnodesize);
-        tempMatrix.block(0, 0, 2*realSegmentSize+realnodesize, 2*realSegmentSize+realnodesize) = globalStiffnessMatrix;
-        tempMatrix.block(2*realSegmentSize+realnodesize, 0, realnodesize, 2*realSegmentSize+realnodesize) = ConstrainedMatrix;
-        tempMatrix.block(0, 2*realSegmentSize+realnodesize, 2*realSegmentSize+realnodesize, realnodesize) = ConstrainedMatrix.transpose();
-        
         //METHOD: minimum residual method
         Eigen::MINRES<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper> minres; 
         
         typedef Eigen::SparseMatrix<double> SparseMatrixType;
-        SparseMatrixType A = tempMatrix.sparseView();
-        Eigen::VectorXd b = Eigen::VectorXd::Zero(2*realSegmentSize+2*realnodesize);
+        SparseMatrixType A(systemSize,systemSize);
+        A.setFromTriplets(globalTriplets.begin(),globalTriplets.end());
+        A.makeCompressed();
+        Eigen::VectorXd b = Eigen::VectorXd::Zero(systemSize);
         
         std::copy(globalConVector.begin(), globalConVector.end(), b.begin());
     
-        minres.setMaxIterations(1000000);  
-        minres.setTolerance(1e-25); 
+        minres.setMaxIterations(std::max(1000,20*systemSize));
+        minres.setTolerance(1e-12);
 
         // solve equation Ax = b
         minres.compute(A);
@@ -620,7 +613,7 @@ namespace model
         if (minres.info() != Eigen::Success) {
             std::cerr << "Failed to fit the cubic Hermite polynomial of core concentration." << std::endl;
             // make velocity be zero then to have further evolution
-            return Eigen::VectorXd::Zero(this->DN.networkNodes().size()*dim);
+            return Eigen::VectorXd::Zero(systemSize);
         }
         // std::cout << "Solution [x]:\n" <<std::setprecision(5)<<std::scientific<< globalConcentrationCoef << std::endl;
 
@@ -662,12 +655,15 @@ namespace model
     void GalerkinClimbSolver<DislocationNetworkType>::calculateSelfClimbVelocity() const
     {
         Eigen::VectorXd globalConcentrationCoefficient = solveGlobalConcentrationCoefficient(); //!!! only use one, rewrite Eigen::Matrix<double,1,mSize>
+        const std::unordered_map<int, int> uniquenodeMap = NodeSequenceMap();
+        const std::unordered_map<int, int> uniquelinkMap = LinkSequenceMap();
+        const int realnodesize = static_cast<int>(uniquenodeMap.size());
     	
         size_t vindex = 0;
         auto vposition = std::find_if(this->CD->cdp.msVector.begin(), this->CD->cdp.msVector.end(), [](int x) { return x == -1; });
         if (vposition != this->CD->cdp.msVector.end()) 
         {
-            size_t vindex = std::distance(this->CD->cdp.msVector.begin(), vposition);
+            vindex = std::distance(this->CD->cdp.msVector.begin(), vposition);
         } 
         else 
         {
@@ -677,32 +673,30 @@ namespace model
 
         for(const auto& Link : this->DN.networkLinks())
         {
-            if(    !Link.second.lock()->hasZeroBurgers()
-                &&  Link.second.lock()->isSessile()
-                && !Link.second.lock()->isBoundarySegment()
-                && !Link.second.lock()->isGrainBoundarySegment()
-                &&  Link.second.lock()->chordLength()>FLT_EPSILON)
+            const auto link(Link.second.lock());
+            if(    !link->hasZeroBurgers()
+                &&  link->isSessile()
+                && !link->isBoundarySegment()
+                && !link->isGrainBoundarySegment()
+                &&  link->chordLength()>FLT_EPSILON)
                 {
-                    const double LinkLength = Link.second.lock()->chordLength();
-                	const size_t qpointSize = Link.second.lock()->quadraturePoints().size();
-                    const auto txb(Link.second.lock()->chord().cross(Link.second.lock()->burgers()));
+                    const double LinkLength = link->chordLength();
+                    const size_t qpointSize = link->quadraturePoints().size();
+                    const auto txb(link->chord().cross(link->burgers()));
+                    const int linkID = link->sID;
+                    const int linkSequence = uniquelinkMap.at(linkID);
                     for(size_t q = 0; q < qpointSize; ++q)
                     {
-                        auto& qPoint(Link.second.lock()->quadraturePoints()[q]);
-                        int sourceID = qPoint.sourceID;
-                        int sinkID = qPoint.sinkID;
-                        int linkID = Link.second.lock()->sID;
+                        auto& qPoint(link->quadraturePoints()[q]);
+                        const int sourceID = qPoint.sourceID;
+                        const int sinkID = qPoint.sinkID;
 
-                        std::unordered_map<int, int> uniquenodeMap = NodeSequenceMap();
-                        std::unordered_map<int, int> uniquelinkMap = LinkSequenceMap();
-                        int realnodesize = NodeSequenceMap().size();
-
-                        Eigen::Vector<int,4> assembleSequence(4);
-                        assembleSequence << uniquenodeMap[sourceID], uniquenodeMap[sinkID], realnodesize + 2*uniquelinkMap[linkID], realnodesize + 2*uniquelinkMap[linkID] + 1;
+                        Eigen::Matrix<int,4,1> assembleSequence;
+                        assembleSequence << uniquenodeMap.at(sourceID), uniquenodeMap.at(sinkID), realnodesize + 2*linkSequence, realnodesize + 2*linkSequence + 1;
 
                         // from global solution to local solution
                         Eigen::Matrix<double,4,1> localConcentrationCoefficient;
-                        for(size_t row=0; row<4; row++)
+                        for(int row=0; row<4; row++)
                         {
                             localConcentrationCoefficient(row,0) = globalConcentrationCoefficient(assembleSequence(row));
                         }
@@ -710,9 +704,9 @@ namespace model
 
                         Eigen::Matrix<double,1,4> qPointDoubleGradientVector = this->CD->cdp.Dc*this->DN.ddBase.poly.b*generateConDoubleGradientVector(qPoint.abscissa)/LinkLength/LinkLength; 
                         const VectorDim selfClimbV = (qPointDoubleGradientVector.dot(localConcentrationCoefficient)) * txb.normalized(); 
-                        
+
                         const double Fitvalue = generateConVector(qPoint.abscissa).dot(localConcentrationCoefficient);
-                        const VectorDim b(Link.second.lock()->burgers());
+                        const VectorDim b(link->burgers());
                         const VectorDim t(qPoint.rl);
                         const VectorDim bxt(b.cross(t));
                         const VectorDim concentrationVFit = Fitvalue*bxt.normalized();
@@ -730,166 +724,179 @@ namespace model
     {
         calculateSelfClimbVelocity();
         std::vector<std::vector<Eigen::Triplet<double>>> lhsT(mSize);
-        std::vector<Eigen::VectorXd> Fc(mSize,Eigen::VectorXd::Zero(dim*this->DN.networkNodes().size()));
-        // bool useLumpedSolver(true);
-        bool useLumpedSolver(false);
-
-        // add constrain of area
-        Eigen::MatrixXd Kconstrained(Eigen::MatrixXd::Zero(1, dim*this->DN.networkNodes().size()));
+        for(auto& lhsTk : lhsT)
+        {
+            lhsTk.reserve(this->DN.networkLinks().size()*12);
+        }
+        std::vector<int> nodeToActive(this->DN.networkNodes().size(),-1);
+        std::vector<size_t> activeToNode;
+        activeToNode.reserve(this->DN.networkNodes().size());
 
         for(const auto& fieldLink : this->DN.networkLinks())
         {
-            if(    !fieldLink.second.lock()->hasZeroBurgers()
-                &&  fieldLink.second.lock()->isSessile()
-                && !fieldLink.second.lock()->isBoundarySegment()
-                && !fieldLink.second.lock()->isGrainBoundarySegment()
-                &&  fieldLink.second.lock()->chordLength()>FLT_EPSILON
-                && fieldLink.second.lock()->loops().size()==1) // note: only for one loop, not finished.
+            const auto link(fieldLink.second.lock());
+            if(    !link->hasZeroBurgers()
+                &&  link->isSessile()
+                && !link->isBoundarySegment()
+                && !link->isGrainBoundarySegment()
+                &&  link->chordLength()>FLT_EPSILON
+                &&  link->loops().size()==1)
+            {
+                const size_t i0(link->source->gID());
+                const size_t i1(link->  sink->gID());
+                if(nodeToActive[i0]<0)
+                {
+                    nodeToActive[i0]=static_cast<int>(activeToNode.size());
+                    activeToNode.push_back(i0);
+                }
+                if(nodeToActive[i1]<0)
+                {
+                    nodeToActive[i1]=static_cast<int>(activeToNode.size());
+                    activeToNode.push_back(i1);
+                }
+            }
+        }
+
+        std::vector<Eigen::VectorXd> Fc(mSize,Eigen::VectorXd::Zero(dim*activeToNode.size()));
+        // bool useLumpedSolver(true);
+        const bool useLumpedSolver(false);
+
+        for(const auto& fieldLink : this->DN.networkLinks())
+        {
+            const auto link(fieldLink.second.lock());
+            if(    !link->hasZeroBurgers()
+                &&  link->isSessile()
+                && !link->isBoundarySegment()
+                && !link->isGrainBoundarySegment()
+                &&  link->chordLength()>FLT_EPSILON
+                &&  link->loops().size()==1) // note: only for one loop, not finished.
                 {   
-                    const size_t i0(fieldLink.second.lock()->source->gID());
-                    const size_t i1(fieldLink.second.lock()->  sink->gID());
+                    const size_t i0(link->source->gID());
+                    const size_t i1(link->  sink->gID());
+                    const int a0(nodeToActive[i0]);
+                    const int a1(nodeToActive[i1]);
                     
-                    const SelfClimbVelocityMatrixType fc(nodalSelfClimbVelocityVector(*fieldLink.second.lock()));
+                    const SelfClimbVelocityMatrixType fc(nodalSelfClimbVelocityVector(*link));
 
                     for(int kc=0; kc<mSize; ++kc)
                     {
                         for(int dI=0;dI<dim;dI++)
                         {
-                            Fc[kc](dim*i0 + dI)+=fc(0+dI,kc);
-                            Fc[kc](dim*i1 + dI)+=fc(dim+dI,kc);
+                            Fc[kc](dim*a0 + dI)+=fc(0+dI,kc);
+                            Fc[kc](dim*a1 + dI)+=fc(dim+dI,kc);
                         }
                     }
 
-                    // add constrain
-                    Eigen::VectorXd b(fieldLink.second.lock()->burgers());
-                    Eigen::VectorXd dl(fieldLink.second.lock()->chord());
-                    // b dot (dl cross v) 
-                    int ID1;
-                    int ID2;
-                    const auto loop(*fieldLink.second.lock()->loops().begin());
-                    // std::cout<<"loopID"<<loop->sID<<std::endl;
-                    const Eigen::VectorXd bLoop(loop->burgers());
-        
-                    if (bLoop.dot(b)>0)
-                    {
-                        ID1 = i0;
-                        ID2 = i1;
-                    }
-                    else
-                    {
-                        ID1 = i1;
-                        ID2 = i0;
-                    }
-                    Kconstrained(dim*ID1)   += b(1)*dl(2) - b(2)*dl(1);
-                    Kconstrained(dim*ID1+1) += b(2)*dl(0) - b(0)*dl(2);
-                    Kconstrained(dim*ID1+2) += b(0)*dl(1) - b(1)*dl(0);
-
-                    Kconstrained(dim*ID2)   += b(1)*dl(2) - b(2)*dl(1);
-                    Kconstrained(dim*ID2+1) += b(2)*dl(0) - b(0)*dl(2);
-                    Kconstrained(dim*ID2+2) += b(0)*dl(1) - b(1)*dl(0);
-                    
-
-                    // std::cout<<"ID="<<ID1<<" ;i0="<<i0<<"; i1="<<i1<<"; b="<<b.transpose()<<std::endl;
-
+                    // const double linkLength(link->chordLength());
+                    // Eigen::Matrix<double,6,6> kccs(Eigen::Matrix<double,6,6>::Zero());
+                    // for(int dI=0;dI<dim;dI++)
+                    // {
+                    //     kccs(dI,dI)=linkLength/3.0;
+                    //     kccs(dI,dim+dI)=linkLength/6.0;
+                    //     kccs(dim+dI,dI)=linkLength/6.0;
+                    //     kccs(dim+dI,dim+dI)=linkLength/3.0;
+                    // }
                     const SelfClimbStiffnessMatrixType kcc(nodalSelfClimbStiffnessMatrix(*fieldLink.second.lock()));
+
 
                     for(int kc=0; kc<mSize; ++kc)
                     {
                         const Eigen::Matrix<double,6,6> kccs(0.5*(kcc.template block<6,6>(6*kc,0) + kcc.template block<6,6>(6*kc,0).transpose())); 
-                        
+                       
                         for(int dI=0;dI<dim;dI++)
                         {
                             for(int dJ=0;dJ<dim;dJ++)
                             {
                                 if(useLumpedSolver)
                                 {
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dI,kccs(dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dI,kccs(dI,dim+dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dI,kccs(dim+dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dI,kccs(dim+dI,dim+dJ));
-
+                                    const double k00(kccs(dI,dJ)+kccs(dI,dim+dJ));
+                                    const double k11(kccs(dim+dI,dJ)+kccs(dim+dI,dim+dJ));
+                                    if(std::fabs(k00)>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a0+dI,dim*a0+dI,k00);
+                                    }
+                                    if(std::fabs(k11)>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a1+dI,dim*a1+dI,k11);
+                                    }
                                 }
                                 else
                                 {
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i0+dJ,kccs(dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i0+dI,dim*i1+dJ,kccs(dI,dim+dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i0+dJ,kccs(dim+dI,dJ));
-                                    lhsT[kc].emplace_back(dim*i1+dI,dim*i1+dJ,kccs(dim+dI,dim+dJ));
+                                    if(std::fabs(kccs(dI,dJ))>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a0+dI,dim*a0+dJ,kccs(dI,dJ));
+                                    }
+                                    if(std::fabs(kccs(dI,dim+dJ))>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a0+dI,dim*a1+dJ,kccs(dI,dim+dJ));
+                                    }
+                                    if(std::fabs(kccs(dim+dI,dJ))>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a1+dI,dim*a0+dJ,kccs(dim+dI,dJ));
+                                    }
+                                    if(std::fabs(kccs(dim+dI,dim+dJ))>FLT_EPSILON)
+                                    {
+                                        lhsT[kc].emplace_back(dim*a1+dI,dim*a1+dJ,kccs(dim+dI,dim+dJ));
+                                    }
                                 }
                             }
                         }
-                        
                     }
     
                 }
 
         }
 
-        Eigen::SparseMatrix<double> Kcc(dim*this->DN.networkNodes().size(),dim*this->DN.networkNodes().size());
         std::vector<Eigen::Array<double,dim,mSize>> nodeV(this->DN.networkNodes().size(),Eigen::Array<double,dim,mSize>::Zero());
         for(int kc=0; kc<mSize; ++kc)
         {
+            Eigen::SparseMatrix<double> Kcc(dim*activeToNode.size(),dim*activeToNode.size());
             Kcc.setFromTriplets(lhsT[kc].begin(),lhsT[kc].end());
-            
-            // //add constrain of area
-            // Eigen::MatrixXd KccDense = Kcc.toDense();
-            // Eigen::MatrixXd Kall = Eigen::MatrixXd::Zero(dim*this->DN.networkNodes().size()+1, dim*this->DN.networkNodes().size()+1);
-            // Kall.block(0,0,dim*this->DN.networkNodes().size(),dim*this->DN.networkNodes().size()) = KccDense;
-            // Kall.block(dim*this->DN.networkNodes().size(),0,1,dim*this->DN.networkNodes().size()) = Kconstrained;
-            // Kall.block(0,dim*this->DN.networkNodes().size(),dim*this->DN.networkNodes().size(),1) = Kconstrained.transpose();
-            
-            // std::cout<<std::setprecision(5)<<"KccDense=\n"<<KccDense<<std::endl;
-            // std::cout<<std::setprecision(5)<<"Kall=\n"<<Kall<<std::endl;
-            // std::cout<<std::setprecision(5)<<"Fc=\n"<<Fc[kc]<<std::endl;
-
-            if(size_t(Kcc.rows())!=3*this->DN.networkNodes().size() || size_t(Kcc.cols())!=3*this->DN.networkNodes().size())
+            Kcc.makeCompressed();
+            if(Kcc.rows()==0)
             {
-                throw std::runtime_error("the Stiffness Matrix size is not equal to the node size.");
+                continue;
             }
 
             if(useLumpedSolver)
             {
                 Eigen::VectorXd Kccd(Kcc.diagonal());
-                for (size_t n=0; n<this->DN.networkNodes().size(); n++)
+                for (size_t activeNode=0; activeNode<activeToNode.size(); activeNode++)
                 {
+                    const size_t n(activeToNode[activeNode]);
                     for(int dI=0;dI<dim;dI++)
                     {
-                        if(std::fabs(Kccd(dim*n + dI))>FLT_EPSILON)
+                        if(std::fabs(Kccd(dim*activeNode + dI))>FLT_EPSILON)
                         {
-                            nodeV[n](dI,kc)=Fc[kc](dim*n + dI)/Kccd(dim*n + dI);
+                            nodeV[n](dI,kc)=Fc[kc](dim*activeNode + dI)/Kccd(dim*activeNode + dI);
                         }
                     }
                 }
             }
             else
             {
-                std::cout<<"not lumperSolver"<<std::endl;
-                Eigen::MINRES<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper> minres; 
-                minres.setMaxIterations(1000000);  
-                minres.setTolerance(1e-25); 
-                minres.compute(Kcc);
-                Eigen::VectorXd velocity = minres.solve(Fc[kc]);
-
-                // add constrain
-                // typedef Eigen::SparseMatrix<double> SparseMatrixType;
-                // SparseMatrixType KallSparse = Kall.sparseView();
-                // Eigen::VectorXd FcAll = Eigen::VectorXd::Zero(3*this->DN.networkNodes().size()+1);
-                // std::copy(Fc[kc].begin(), Fc[kc].end(), FcAll.begin());
-                // Eigen::MINRES<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper> minres; 
-                // minres.setMaxIterations(1000000);  
-                // minres.setTolerance(1e-25); 
-                // minres.compute(KallSparse);
-                // Eigen::VectorXd velocity = minres.solve(FcAll);
-
-                // std::cout<<std::setprecision(5)<<"FcAll = \n"<<FcAll<<std::endl;
-                // std::cout<<std::setprecision(5)<<"velocity=\n"<<velocity<<std::endl;
-                
-
-                for (size_t n=0; n<this->DN.networkNodes().size(); n++)
+                Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldltSolver;
+                ldltSolver.compute(Kcc);
+                Eigen::VectorXd velocity(Eigen::VectorXd::Zero(Kcc.rows()));
+                if(ldltSolver.info()==Eigen::Success)
                 {
+                    velocity=ldltSolver.solve(Fc[kc]);
+                }
+                else
+                {
+                    Eigen::MINRES<Eigen::SparseMatrix<double>, Eigen::Lower | Eigen::Upper> minres;
+                    minres.setMaxIterations(std::max<int>(1000,20*Kcc.rows()));
+                    minres.setTolerance(1e-12);
+                    minres.compute(Kcc);
+                    velocity = minres.solve(Fc[kc]);
+                }
+
+                for (size_t activeNode=0; activeNode<activeToNode.size(); activeNode++)
+                {
+                    const size_t n(activeToNode[activeNode]);
                     for(int dI=0;dI<dim;dI++)
                     {
-                        nodeV[n](dI,kc)=velocity(dim*n + dI);
+                        nodeV[n](dI,kc)=velocity(dim*activeNode + dI);
                     }
                 }
             }
