@@ -26,13 +26,13 @@ set(CMAKE_CXX_FLAGS "-Wall -Wextra -march=native -fopenmp -O3 -Wno-unused-variab
 #set(CMAKE_AUTOUIC ON)
 
 ### Eigen3 ###
-#find_package(Eigen3 REQUIRED)
-#if(Eigen3_FOUND)
-#  message(STATUS "Eigen3_VERSION:" ${Eigen3_VERSION})
-#  include_directories(${EIGEN3_INCLUDE_DIRS})
-#else()
-#  message(ERROR "Eigen3 not found")
-#endif()
+find_package(Eigen3 REQUIRED)
+if(Eigen3_FOUND)
+  message(STATUS "Eigen3_VERSION:" ${Eigen3_VERSION})
+  include_directories(${EIGEN3_INCLUDE_DIRS})
+else()
+  message(ERROR "Eigen3 not found")
+endif()
 
 ### Boost ### 
 find_package(Boost)

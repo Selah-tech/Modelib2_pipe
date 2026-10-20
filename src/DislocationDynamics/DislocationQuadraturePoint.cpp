@@ -635,7 +635,8 @@ namespace model
                 const VectorDim b(parentSegment.burgers());
                 const VectorDim t(qPoint.rl);
                 const VectorDim bxt(b.cross(t));
-                const double c0(exp(-(Ufc + stressTrace*dOmegav*Omega/3.0)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T));
+                // const double c0(exp(-(Ufc + stressTrace*dOmegav*Omega/3.0)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T));
+                const double c0(exp(-(Ufc)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T));
                 const double temp(Omega*pkF.dot(bxt)/parentSegment.network().ddBase.poly.kB/parentSegment.network().ddBase.poly.T/bxt.norm()/bxt.norm());
                 const double cd(( c0*std::exp(temp) ) / ( 1 + c0*std::exp(temp) ));
                 // const double cd( c0*std::exp(temp) );
